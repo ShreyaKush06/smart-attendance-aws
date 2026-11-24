@@ -1,0 +1,174 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Serverless Smart Attendance and Notice Board System (UCS531)
+
+Parameters:
+  NotifyEmail:
+    Type: String
+    Default: ''
+    Description: Optional. Email address that gets an alert whenever a notice is posted.
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref NotifyEmail, '']]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    MemorySize: 256
+
+Resources:
+  # ---------- Authentication (teachers only; accounts are created by the admin) ----------
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-teachers
+      UsernameAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireUppercase: false
+          RequireSymbols: false
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+
+  # ---------- Data (NoSQL) ----------
+  AttendanceTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: roll, AttributeType: S}
+        - {AttributeName: date, AttributeType: S}
+      KeySchema:
+        - {AttributeName: roll, KeyType: HASH}
+        - {AttributeName: date, KeyType: RANGE}
+
+  NoticesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+
+  # ---------- Notifications ----------
+  NoticeTopic:
+    Type: AWS::SNS::Topic
+
+  NoticeSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasEmail
+    Properties:
+      TopicArn: !Ref NoticeTopic
+      Protocol: email
+      Endpoint: !Ref NotifyEmail
+
+  # ---------- Compute ----------
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: app.lambda_handler
+      Environment:
+        Variables:
+          ATTENDANCE_TABLE: !Ref AttendanceTable
+          NOTICES_TABLE: !Ref NoticesTable
+          TOPIC_ARN: !Ref NoticeTopic
+      Policies:   # least-privilege IAM role generated for this function only
+        - DynamoDBCrudPolicy: {TableName: !Ref AttendanceTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref NoticesTable}
+        - SNSPublishMessagePolicy: {TopicName: !GetAtt NoticeTopic.TopicName}
+      Events:
+        GetNotices:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: /notices, Method: GET}
+        GetAttendance:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: '/attendance/{roll}', Method: GET}
+        PostNotice:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: /notices, Method: POST, Auth: {Authorizer: CognitoJwt}}
+        PostAttendance:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: /attendance, Method: POST, Auth: {Authorizer: CognitoJwt}}
+
+  # ---------- Monitoring (CloudWatch) ----------
+  ApiFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ApiFunction}
+      RetentionInDays: 14
+
+  ErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Lambda reported at least one error in 5 minutes
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - {Name: FunctionName, Value: !Ref ApiFunction}
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  # ---------- API ----------
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ['*']
+        AllowHeaders: [Authorization, Content-Type]
+        AllowMethods: [GET, POST, OPTIONS]
+      Auth:
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience: [!Ref UserPoolClient]
+
+  # ---------- Static website (S3) ----------
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      WebsiteConfiguration: {IndexDocument: index.html}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub ${FrontendBucket.Arn}/*
+
+Outputs:
+  ApiUrl: {Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'}
+  UserPoolId: {Value: !Ref UserPool}
+  UserPoolClientId: {Value: !Ref UserPoolClient}
+  Region: {Value: !Ref 'AWS::Region'}
+  FrontendBucketName: {Value: !Ref FrontendBucket}
+  WebsiteUrl: {Value: !GetAtt FrontendBucket.WebsiteURL}

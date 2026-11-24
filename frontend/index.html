@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Attendance &amp; Notice Board</title>
+<script src="config.js"></script>
+<style>
+  :root { --bg:#f5f6fa; --card:#fff; --text:#1a1a2e; --muted:#6b7280; --line:#e5e7eb;
+          --accent:#ea7a1c; --ok:#059669; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12131a; --card:#1c1e29; --text:#eceef5; --muted:#9aa0b4; --line:#2c2f3d;
+            --accent:#f59e4b; --ok:#34d399; --bad:#f87171; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:14px 20px; background:var(--card); border-bottom:1px solid var(--line);
+           display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  header h1 { font-size:18px; margin:0; }
+  nav button { margin-left:6px; }
+  main { max-width:900px; margin:20px auto; padding:0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  h3 { margin:0 0 10px; }
+  input, textarea, button { font:inherit; padding:9px 11px; border-radius:8px; border:1px solid var(--line);
+          background:var(--bg); color:var(--text); }
+  textarea { width:100%; resize:vertical; }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button.active { outline:2px solid var(--accent); }
+  button:disabled { opacity:.6; cursor:wait; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); margin:12px 0; }
+  .stat { border:1px solid var(--line); border-radius:10px; padding:10px; }
+  .stat .l { color:var(--muted); font-size:13px; } .stat .v { font-size:22px; font-weight:700; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  .notice { border-left:4px solid var(--accent); padding:6px 12px; margin:10px 0; }
+  .notice .d { color:var(--muted); font-size:12px; } .notice p { margin:4px 0 0; white-space:pre-wrap; }
+  .msg { min-height:18px; margin-top:8px; font-size:14px; } .err { color:var(--bad); } .good { color:var(--ok); }
+  .hidden { display:none; }
+  label.chk { display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--line); }
+  label.chk input { width:18px; height:18px; }
+  .password-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.password-wrap input {
+  min-width: 0;
+  width: 220px;
+}
+
+.password-toggle {
+  white-space: nowrap;
+}
+</style>
+</head>
+<body>
+<header>
+  <h1> Smart Attendance &amp; Notice Board</h1>
+  <nav><button id="tabStudent" class="ghost active">Student</button>
+       <button id="tabTeacher" class="ghost">Teacher</button></nav>
+</header>
+
+<main>
+  <!-- Notices (shown to everyone) -->
+  <div class="card">
+    <h3> Latest notices</h3>
+    <div id="notices">Loading...</div>
+  </div>
+
+  <!-- STUDENT VIEW -->
+  <section id="studentView">
+    <div class="card">
+      <h3>Check your attendance</h3>
+      <div class="row">
+        <input id="rollInput" placeholder="Enter roll number" maxlength="20">
+        <button id="viewBtn">View</button>
+      </div>
+      <div class="msg err" id="studentMsg"></div>
+      <div id="attResult" class="hidden">
+        <div class="grid">
+          <div class="stat"><div class="l">Attendance</div><div class="v" id="sPct">-</div></div>
+          <div class="stat"><div class="l">Present</div><div class="v ok" id="sPres">0</div></div>
+          <div class="stat"><div class="l">Absent</div><div class="v bad" id="sAbs">0</div></div>
+          <div class="stat"><div class="l">Total classes</div><div class="v" id="sTot">0</div></div>
+        </div>
+        <table><thead><tr><th>Date</th><th>Status</th></tr></thead><tbody id="attRows"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TEACHER VIEW -->
+  <section id="teacherView" class="hidden">
+    <div class="card" id="loginCard">
+      <h3>Teacher login</h3>
+      <div class="row">
+        <input id="tEmail" type="email" placeholder="Email" autocomplete="username">
+        <div class="password-wrap">
+          <input id="tPass" type="password" placeholder="Password" autocomplete="current-password">
+          <button type="button" id="togglePassword" class="ghost password-toggle">Show</button>
+        </div>
+        <button id="loginBtn">Log in</button>
+      </div>
+      <div class="msg err" id="loginMsg"></div>
+    </div>
+
+    <div id="teacherTools" class="hidden">
+      <div class="row" style="margin-bottom:12px">
+        <span id="tWho" style="color:var(--muted)"></span><button class="ghost" id="logoutBtn">Log out</button>
+      </div>
+      <div class="card">
+        <h3>Mark attendance</h3>
+        <div class="row" style="margin-bottom:10px"><label>Date <input type="date" id="attDate"></label></div>
+        <p style="color:var(--muted);font-size:14px;margin:0 0 6px">Class roll numbers (one per line or comma-separated). Saved in this browser.</p>
+        <textarea id="roster" rows="4" placeholder="1024030718&#10;1024030193"></textarea>
+        <div class="row" style="margin:10px 0"><button class="ghost" id="loadRoster">Build checklist</button>
+          <button class="ghost" id="allPresent">All present</button><button class="ghost" id="allAbsent">All absent</button></div>
+        <div id="checklist"></div>
+        <button id="saveAtt" class="hidden" style="margin-top:10px">Save attendance</button>
+        <div class="msg" id="attMsg"></div>
+      </div>
+      <div class="card">
+        <h3>Post a notice</h3>
+        <input id="nTitle" placeholder="Title" maxlength="100" style="width:100%;margin-bottom:8px">
+        <textarea id="nMsg" rows="3" placeholder="Message" maxlength="1000"></textarea>
+        <button id="postNotice" style="margin-top:8px">Post notice</button>
+        <div class="msg" id="noticeMsg"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const CFG = window.APP_CONFIG || {};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const store = {
+  get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
+  set(k,v){ try { localStorage.setItem(k,v); } catch(e){} },
+  del(k){ try { localStorage.removeItem(k); } catch(e){} }
+};
+const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+const say = (id, text, ok) => { const el = $(id); el.textContent = text; el.className = "msg " + (ok ? "good" : "err"); };
+
+async function api(path, opts = {}, auth = false) {
+  if (!CFG.API_URL) throw new Error("App not configured. Run deploy.sh first (config.js is empty).");
+  const headers = { "Content-Type": "application/json" };
+  if (auth) headers["Authorization"] = "Bearer " + (store.get("idToken") || "");
+  const r = await fetch(CFG.API_URL + path, { ...opts, headers });
+  if (r.status === 401 && auth) { store.del("idToken"); showTeacher(); throw new Error("Session expired - please log in again."); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || data.message || "Request failed");
+  return data;
+}
+
+// ---------- tabs ----------
+function tab(which) {
+  $("studentView").classList.toggle("hidden", which !== "student");
+  $("teacherView").classList.toggle("hidden", which !== "teacher");
+  $("tabStudent").classList.toggle("active", which === "student");
+  $("tabTeacher").classList.toggle("active", which === "teacher");
+  if (which === "teacher") showTeacher();
+}
+$("tabStudent").onclick = () => tab("student");
+$("tabTeacher").onclick = () => tab("teacher");
+
+// ---------- notices ----------
+async function loadNotices() {
+  try {
+    const { notices } = await api("/notices");
+    $("notices").innerHTML = notices.length ? notices.map(n =>
+      `<div class="notice"><strong>${esc(n.title)}</strong> <span class="d">&middot; ${esc(n.date)}</span><p>${esc(n.message)}</p></div>`).join("")
+      : '<span style="color:var(--muted)">No notices yet.</span>';
+  } catch (e) { $("notices").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+
+// ---------- student ----------
+async function viewAttendance() {
+  const roll = $("rollInput").value.trim();
+  $("studentMsg").textContent = ""; $("attResult").classList.add("hidden");
+  if (!roll) return say("studentMsg", "Enter a roll number.");
+  $("viewBtn").disabled = true;
+  try {
+    const d = await api("/attendance/" + encodeURIComponent(roll));
+    if (!d.summary.total) return say("studentMsg", "No attendance recorded for " + d.roll + " yet.");
+    $("sPct").textContent = d.summary.percentage + "%";
+    $("sPct").className = "v " + (d.summary.percentage >= 75 ? "ok" : "bad");
+    $("sPres").textContent = d.summary.present; $("sAbs").textContent = d.summary.absent; $("sTot").textContent = d.summary.total;
+    $("attRows").innerHTML = d.records.map(r =>
+      `<tr><td>${esc(r.date)}</td><td class="${r.status === "Present" ? "ok" : "bad"}">${esc(r.status)}</td></tr>`).join("");
+    $("attResult").classList.remove("hidden");
+  } catch (e) { say("studentMsg", e.message); } finally { $("viewBtn").disabled = false; }
+}
+$("viewBtn").onclick = viewAttendance;
+$("rollInput").onkeydown = e => { if (e.key === "Enter") viewAttendance(); };
+
+// ---------- teacher: auth ----------
+async function cognito(target, payload) {
+  const r = await fetch(`https://cognito-idp.${CFG.REGION}.amazonaws.com/`, { method: "POST",
+    headers: { "Content-Type": "application/x-amz-json-1.1", "X-Amz-Target": "AWSCognitoIdentityProviderService." + target },
+    body: JSON.stringify(payload) });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.message || "Login failed");
+  return d;
+}
+function jwtEmail(t) { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).email || ""; } catch(e) { return ""; } }
+function showTeacher() {
+  const t = store.get("idToken");
+  $("loginCard").classList.toggle("hidden", !!t);
+  $("teacherTools").classList.toggle("hidden", !t);
+  if (t) $("tWho").textContent = "Logged in as " + jwtEmail(t);
+}
+$("togglePassword").onclick = () => {
+  const password = $("tPass");
+  const isHidden = password.type === "password";
+
+  password.type = isHidden ? "text" : "password";
+  $("togglePassword").textContent = isHidden ? "Hide" : "Show";
+};
+$("loginBtn").onclick = async () => {
+  $("loginBtn").disabled = true; $("loginMsg").textContent = "";
+  try {
+    if (!CFG.CLIENT_ID) throw new Error("App not configured. Run deploy.sh first.");
+    const r = await cognito("InitiateAuth", { ClientId: CFG.CLIENT_ID, AuthFlow: "USER_PASSWORD_AUTH",
+      AuthParameters: { USERNAME: $("tEmail").value.trim(), PASSWORD: $("tPass").value } });
+    if (!r.AuthenticationResult) throw new Error("Account needs a permanent password. Re-run deploy.sh.");
+    store.set("idToken", r.AuthenticationResult.IdToken); $("tPass").value = ""; showTeacher();
+  } catch (e) { say("loginMsg", e.message); } finally { $("loginBtn").disabled = false; }
+};
+$("logoutBtn").onclick = () => { store.del("idToken"); showTeacher(); };
+
+// ---------- teacher: attendance ----------
+const rolls = () => [...new Set($("roster").value.split(/[\s,;]+/).map(s => s.trim().toUpperCase()).filter(Boolean))];
+function buildChecklist() {
+  const list = rolls(); store.set("roster", $("roster").value);
+  $("checklist").innerHTML = list.map(r => `<label class="chk"><input type="checkbox" checked data-roll="${esc(r)}"> <span>${esc(r)}</span></label>`).join("");
+  $("saveAtt").classList.toggle("hidden", !list.length);
+}
+$("loadRoster").onclick = buildChecklist;
+$("allPresent").onclick = () => document.querySelectorAll("#checklist input").forEach(c => c.checked = true);
+$("allAbsent").onclick = () => document.querySelectorAll("#checklist input").forEach(c => c.checked = false);
+$("saveAtt").onclick = async () => {
+  const records = [...document.querySelectorAll("#checklist input")].map(c => ({ roll: c.dataset.roll, status: c.checked ? "Present" : "Absent" }));
+  $("saveAtt").disabled = true;
+  try {
+    const r = await api("/attendance", { method: "POST", body: JSON.stringify({ date: $("attDate").value, records }) }, true);
+    say("attMsg", `Saved attendance for ${r.saved} students on ${r.date}.`, true);
+  } catch (e) { say("attMsg", e.message); } finally { $("saveAtt").disabled = false; }
+};
+
+// ---------- teacher: notices ----------
+$("postNotice").onclick = async () => {
+  $("postNotice").disabled = true;
+  try {
+    const r = await api("/notices", { method: "POST", body: JSON.stringify({ title: $("nTitle").value, message: $("nMsg").value }) }, true);
+    say("noticeMsg", "Notice posted" + (r.emailed ? " and email alert sent." : "."), true);
+    $("nTitle").value = ""; $("nMsg").value = ""; loadNotices();
+  } catch (e) { say("noticeMsg", e.message); } finally { $("postNotice").disabled = false; }
+};
+
+// ---------- init ----------
+$("attDate").value = localDate();
+$("roster").value = store.get("roster") || "";
+if ($("roster").value) buildChecklist();
+loadNotices();
+</script>
+</body>
+</html>
